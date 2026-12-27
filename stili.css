@@ -6,8 +6,8 @@
 --plum:#2b1255;--violet:#5b27b8;--lilac:#c9b0fb;--lav:#eadfff;--sun:#ffd3b0}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+html{-webkit-text-size-adjust:100%;background:#2b1255}
+body{margin:0;background:#2b1255;color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Gabarito,Figtree,system-ui,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
 h1{font-size:34px;font-weight:800}h2{font-size:23px;font-weight:700}h3{font-size:18px;font-weight:700}
 p{margin:0}img{max-width:100%;display:block}
@@ -307,3 +307,6 @@ button{transition:transform .16s}button:active{transform:scale(.965)}
 #note{background:var(--hit);color:var(--onhit);padding:10px 18px;text-align:center;font-weight:600}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.stage .c1,.stage .c2{transform:none!important}}
 .dark .bf>path{stroke:#eadfff}
+#fullt:focus{outline:none}
+#view{background:var(--bg);min-height:100dvh;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+#full{background-color:#1b0a3a}
