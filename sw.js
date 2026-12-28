@@ -1,5 +1,5 @@
 /* works without internet: newest version when online, saved copy otherwise */
-const C='ditari-2',FILES=['./','index.html','stili.css','permbajtja.js','provo.js','kurioziteti.js','fillimi.js','app.js','manifest.webmanifest','ikona-180.png','ikona-192.png'];
+const C='ditari-3',FILES=['./','index.html','stili.css','permbajtja.js','provo.js','kurioziteti.js','fillimi.js','app.js','manifest.webmanifest','vajza-180.png','vajza-192.png'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{
