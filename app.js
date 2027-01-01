@@ -69,19 +69,27 @@ const connect=async()=>{
 const D=k=>S.days.get(k)||{};
 const doneOf=k=>D(k).done||{};
 const edit=(k,fn)=>{const o=structuredClone(D(k));o.done??={};fn(o);save('days',k,o)};
-const planned=(h,k)=>h.days.includes(dt(k).getDay())&&k>=h.from&&(!h.until||k<h.until)&&!(h.off||[]).some(o=>k>=o.from&&k<=o.to);
+/* rest days: prayers pause, Quran reading too unless chosen otherwise, and no streak breaks */
+const rests=()=>S.settings.get('pushim')||{kuran:true,list:[]};
+const restOf=k=>rests().list.find(x=>k>=x.from&&k<=(x.to||(add(x.from,9)>today()?add(x.from,9):today())));
+const restNow=()=>rests().list.find(x=>!x.to);
+const paused=h=>!!h.prayer||rests().kuran&&/kuran/i.test(h.title);
+const isYoga=(id,h)=>id==='joga'||/jog/i.test(h.title);
+const minOf=(id,h)=>isYoga(id,h)&&restOf(day)?JOGABUT.reduce((a,s)=>a+s.m,0):+h.min;
+const planned=(h,k)=>usual(h,k)&&!(paused(h)&&restOf(k));
+const usual=(h,k)=>h.days.includes(dt(k).getDay())&&k>=h.from&&(!h.until||k<h.until)&&!(h.off||[]).some(o=>k>=o.from&&k<=o.to);
 const dates=k=>(S.settings.get('main')?.dates||[]).filter(e=>k>=e.from&&k<=(e.to||e.from));
 const span=e=>nice(e.from)+(e.to&&e.to!==e.from?' – '+nice(e.to):'');
 /* a prayer shows no hour; `place` only sets where it sits in the list */
 const rank=h=>mins(h.time||h.place)??(h.prayer?-1:9999);
-const habits=k=>[...S.items].filter(([,h])=>planned(h,k)).sort(([,a],[,b])=>rank(a)-rank(b)||(a.order||0)-(b.order||0));
+const habits=k=>[...S.items].filter(([i,h])=>planned(h,k)||usual(h,k)&&'h_'+i in doneOf(k)).sort(([,a],[,b])=>rank(a)-rank(b)||(a.order||0)-(b.order||0));
 const part=h=>{const m=mins(h.time);return m===null?(h.part||'d'):m<720?'m':m<1080?'d':'n'};
 const tasks=k=>[...S.tasks].filter(([,t])=>t.doneOn?t.doneOn===k:t.date===k||(k===today()&&t.date<k)).sort(([,a],[,b])=>(a.time||'99').localeCompare(b.time||'99'));
 const progress=k=>{const h=habits(k),t=tasks(k),d=doneOf(k);const n=h.length+t.length,y=h.filter(([i])=>'h_'+i in d).length+t.filter(([,x])=>x.doneOn).length;return{n,y,p:n?Math.round(y/n*100):0}};
 const dayXp=k=>Object.values(doneOf(k)).reduce((a,b)=>a+(+b||0),0);
 const total=()=>[...S.days.keys()].reduce((a,k)=>a+dayXp(k),0);
 const level=()=>{let x=total(),l=1;while(x>=l*150){x-=l*150;l++}return{l,x,need:l*150}};
-const streak=(id,h)=>{let n=0,k=today();if(!('h_'+id in doneOf(k)))k=add(k,-1);for(;k>=h.from;k=add(k,-1)){if(!planned(h,k))continue;if('h_'+id in doneOf(k))n++;else break}return n};
+const streak=(id,h)=>{let n=0,k=today();if(!('h_'+id in doneOf(k)))k=add(k,-1);for(;k>=h.from;k=add(k,-1)){if(!planned(h,k))continue;if('h_'+id in doneOf(k))n++;else if(!restOf(k))break}return n};
 const award=(k,name,xp,quiet)=>{const before=level().l;edit(k,o=>{o.done[name]=xp});if(quiet)return;const a=level().l;
   if(a>before)toast(`Niveli ${a}! +${xp} XP`);else if(habits(k).length&&progress(k).p===100)toast(`E kreve krejt ditën. +${xp} XP`);else toast(`+${xp} XP`)};
 const strip=(k,name)=>edit(k,o=>{delete o.done[name]});
@@ -91,6 +99,7 @@ const toggle={
   t(id){const t=S.tasks.get(id);
     if(t.doneOn){const k=t.doneOn;save('tasks',id,{...t,doneOn:null});strip(k,'t_'+id)}
     else{save('tasks',id,{...t,doneOn:today()});award(today(),'t_'+id,t.xp||15)}},
+  r(id){'r_'+id in doneOf(day)?strip(day,'r_'+id):award(day,'r_'+id,5)},
   g(id){const g=S.goals.get(id);
     if(g.doneOn){const k=g.doneOn;save('goals',id,{...g,doneOn:null});strip(k,'g_'+id)}
     else{save('goals',id,{...g,doneOn:today()});award(today(),'g_'+id,g.xp||100)}},
@@ -105,8 +114,8 @@ const ie=s=>String(s).replace(/\\/g,'\\\\').replace(/([;,])/g,'\\$1').replace(/\
 const fold=l=>{let o='',n=0;for(const c of l){const b=new TextEncoder().encode(c).length;if(n+b>73){o+='\r\n ';n=1}o+=c;n+=b}return o};
 const ics=list=>['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Ditari im//SQ','CALSCALE:GREGORIAN',...list.flatMap(e=>['BEGIN:VEVENT','UID:'+e.id+'@ditari','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART:'+stamp(e.date,e.time),'DURATION:PT'+(e.min||10)+'M',...(e.days?['RRULE:FREQ=WEEKLY;BYDAY='+e.days.map(d=>['SU','MO','TU','WE','TH','FR','SA'][d]).join(',')+(e.until?';UNTIL='+stamp(e.until,'23:59'):'')]:[]),'SUMMARY:'+ie(e.title),...(e.open?['DESCRIPTION:'+ie('Hape Ditarin nga ikona në telefon.')]:[]),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+ie(e.title),'TRIGGER:PT0M','END:VALARM','END:VEVENT']),'END:VCALENDAR'].map(fold).join('\r\n')+'\r\n';
 const routine=()=>[...S.items].filter(([,h])=>h.time&&!h.until&&h.days.length).flatMap(([id,h])=>{
-  let k=today();for(let n=0;n<400&&!planned(h,k);n++)k=add(k,1);
-  if(!planned(h,k))return[];
+  let k=today();for(let n=0;n<400&&!usual(h,k);n++)k=add(k,1);
+  if(!usual(h,k))return[];
   const stop=(h.off||[]).map(o=>o.from).filter(f=>f>k).sort()[0];          // alarms end where the next break starts
   return[{id:'h-'+id,open:id,title:h.title,date:k,time:h.time,min:h.min,days:h.days,until:stop&&add(stop,-1)}]});
 const upcoming=()=>[...S.tasks].filter(([,t])=>t.time&&!t.doneOn&&t.date>=today()).map(([id,t])=>({id:'t-'+id,title:t.title,date:t.date,time:t.time}));
@@ -168,12 +177,17 @@ const reading=()=>[...S.books].filter(([,b])=>!b.doneOn).sort(([,a],[,b])=>(b.la
 /* ---------- views ---------- */
 const tick=(kind,id,on,label,dis,i='')=>`<button class="tick" role="checkbox" aria-checked="${!!on}" aria-label="${esc(label)}" data-act="tick" data-k="${kind}" data-id="${esc(id)}" data-i="${i}" ${dis?'disabled':''}><span>${I('check',3)}</span></button>`;
 const taskRow=([id,t])=>`<li class="${t.doneOn?'done':''}"><span class="tile">${I('goal')}</span><button class="body" data-act="task" data-id="${esc(id)}"><b>${esc(t.title)}</b><span class="small soft">${t.time?esc(t.time)+' · ':''}${+t.xp||15} XP${!t.doneOn&&t.date<today()?` <span class="late">nga ${nice(t.date)}</span>`:''}</span></button>${tick('t',id,t.doneOn,t.title,day>today())}</li>`;
-const habRow=([id,h],on)=>`<li class="${on?'done':''}">${hicon(id,h)}<button class="body" data-act="open" data-id="${esc(id)}"><b>${esc(h.title)}</b><span class="small soft">${[h.time&&esc(h.time),h.min&&!h.prayer&&(+h.min)+' min',+h.xp+' XP'].filter(Boolean).join(' · ')}</span></button>${tick('h',id,on,h.title,day>today())}</li>`;
+const habRow=([id,h],on)=>`<li class="${on?'done':''}">${hicon(id,h)}<button class="body" data-act="open" data-id="${esc(id)}"><b>${esc(h.title)}</b><span class="small soft">${[h.time&&esc(h.time),h.min&&!h.prayer&&minOf(id,h)+' min',+h.xp+' XP'].filter(Boolean).join(' · ')}</span></button>${tick('h',id,on,h.title,day>today())}</li>`;
 const art=(id,h)=>id==='joga'||/jog/i.test(h.title)?fig(POSES['Pema, të dyja anët']):/kuran|lex|lib|mëso|ditar/i.test(h.title)?PIC.book:PIC.sun;
 const hero=(k,pr)=>{const L=level(),d=dt(k),nm=me().name,hi={m:'Mirëmëngjes',d:'Mirëdita',n:'Mirëmbrëma'}[slot()];
 return`<header class="hero ${slot()}">${scene(pr.p)}<span class="fly" style="left:${6+pr.p*.5}%;bottom:${128+pr.p*.7}px">${bf(62)}</span><div class="wrap"><div class="top"><div><p style="font-weight:600">${k===today()?hi+(nm?', '+esc(nm):''):'Dita që po shikon'}</p><h1>${DW[d.getDay()]}, ${nice(k)}</h1><p class="quote">${esc(quotes()[0])}</p></div><button class="icon" data-act="settings" aria-label="Orari dhe njoftimet">${I('gear')}</button></div>
 <div class="ground"><div class="row"><span class="pct">${pr.p}%</span><div style="text-align:right"><b>Niveli ${L.l}</b><br><span class="small">${pr.y} nga ${pr.n} të kryera</span></div></div><div class="bar" role="progressbar" aria-label="XP drejt nivelit tjetër" aria-valuemin="0" aria-valuemax="${L.need}" aria-valuenow="${L.x}"><i style="width:${L.x/L.need*100}%"></i></div><p class="small" style="margin-top:6px">${L.x} / ${L.need} XP deri te niveli ${L.l+1}</p></div></div></header>`};
 const MI=['<path d="M7 14a4 4 0 0 1 .5-8A5 5 0 0 1 17 7a3.5 3.5 0 0 1 0 7zM9 17l-1 3M13 17l-1 3M17 17l-1 3"/>','<path d="M7 17a4 4 0 0 1 .5-8 5 5 0 0 1 9.5 1 3.5 3.5 0 0 1 0 7z"/>','<circle cx="9" cy="8" r="3.5"/><path d="M9 2v1M3 8h1M4.7 3.7l.8.8M10 19a3 3 0 0 1 .3-6 4 4 0 0 1 7.7.8 2.7 2.7 0 0 1 0 5.2z"/>',ic.sun];
+const restRow=([id,t,how],on,dis)=>`<li><button class="body" role="checkbox" aria-checked="${on}" data-act="tick" data-k="r" data-id="${id}" ${dis?'disabled':''}><span class="ck">${I('check',3)}</span><span><b>${t}</b><span class="small soft">${how}</span></span></button></li>`;
+const restPick=k=>PUSHIM.map(([,l])=>l[qday(k)%l.length]);          // one for the body, one for the heart, one for calm
+const MOON='<svg class="hena" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="58" fill="var(--hit)" opacity=".12"/><path d="M74 24a40 40 0 1 0 22 56A34 34 0 0 1 74 24z" fill="var(--hit)" opacity=".5"/></svg>';
+const restCard=k=>{const x=restOf(k),n=diff(x.from,k)+1,d=doneOf(k),long=!x.to&&k===today()&&n>7;
+return`<section class="rest">${MOON}<p style="font-weight:600">Ditët e pushimit, dita ${n}</p><h2>${long?'A kanë mbaruar?':'Sot ngadalë, me veten'}</h2><p class="soft">${rests().kuran?'Namazi dhe leximi i Kuranit pushojnë':'Namazi pushon'}. Radhët e tua nuk prishen.</p><ul class="list">${restPick(k).map(a=>restRow(a,'r_'+a[0] in d)).join('')}</ul><div class="acts"><button class="btn" data-act="rest">Gjëra tjera</button>${k===today()&&!x.to?'<button class="btn alt" data-act="restend">Kanë mbaruar</button>':''}</div></section>`};
 const V={
 sot(){
   const pr=progress(day),t0=today(),d=doneOf(day),hs=habits(day),ts=tasks(day),is=h=>'h_'+h in d;
@@ -183,8 +197,8 @@ sot(){
   const pray=hs.filter(([,h])=>h.prayer).sort(([,a],[,b])=>(a.order||0)-(b.order||0)),pl=pray.filter(([i])=>!is(i)),T=idea(day),tried=D(day).tried,w=word(),bk=reading(),ph=D(day).photo;
   return hero(day,pr)+`<div class="wrap"><div class="week"><button class="icon" data-act="day" data-d="${add(day,-7)}" aria-label="Java e kaluar">${I('l')}</button>${[0,1,2,3,4,5,6].map(i=>{const k=add(mon,i);return`<button class="dd ${k===day?'on':''}" data-act="day" data-d="${k}" aria-label="${DW[dt(k).getDay()]}, ${nice(k)}" ${k===day?'aria-current="date"':''}>${D2[dt(k).getDay()]}<b>${dt(k).getDate()}</b><i><u style="width:${k<=t0?progress(k).p:0}%"></u></i></button>`}).join('')}<button class="icon" data-act="day" data-d="${add(day,7)}" aria-label="Java tjetër">${I('r')}</button></div>
 ${day!==t0?`<button class="link" data-act="day" data-d="${t0}">Kthehu te sot</button>`:''}
-${nx?`<button class="now" data-act="open" data-id="${esc(nx[0])}"><span><span>${mins(nx[1].time)<=m?'Tash është koha':'E radhës në '+esc(nx[1].time)}</span><h2>${esc(nx[1].title)}</h2><span class="go">${nx[1].min>=5?'Fillo, '+(+nx[1].min)+' min':'Hape'}</span></span><span class="art">${art(...nx)}</span></button>`:''}
-${day===t0&&pray.length?`<div class="pray"><p><b>${pl.length?'Mos i harro namazet':'I fale të gjitha namazet e sotme'}</b></p><div class="five">${pray.map(([i,h])=>`<button role="checkbox" aria-checked="${is(i)}" aria-label="${esc(h.title)}" data-act="tick" data-k="h" data-id="${esc(i)}"><span>${is(i)?I('check',3):'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+HI.namaz+'</svg>'}</span>${esc({sabahu:'Sabahu',dreka:'Dreka',ikindia:'Ikindia',akshami:'Akshami',jacia:'Jacia'}[h.prayer]||h.title)}</button>`).join('')}</div></div>`:''}
+${nx?`<button class="now" data-act="open" data-id="${esc(nx[0])}"><span><span>${mins(nx[1].time)<=m?'Tash është koha':'E radhës në '+esc(nx[1].time)}</span><h2>${esc(nx[1].title)}</h2><span class="go">${nx[1].min>=5?'Fillo, '+minOf(...nx)+' min':'Hape'}</span></span><span class="art">${art(...nx)}</span></button>`:''}
+${restOf(day)&&day<=t0?restCard(day):day===t0&&pray.length?`<div class="pray"><p><b>${pl.length?'Mos i harro namazet':'I fale të gjitha namazet e sotme'}</b></p><div class="five">${pray.map(([i,h])=>`<button role="checkbox" aria-checked="${is(i)}" aria-label="${esc(h.title)}" data-act="tick" data-k="h" data-id="${esc(i)}"><span>${is(i)?I('check',3):'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+HI.namaz+'</svg>'}</span>${esc({sabahu:'Sabahu',dreka:'Dreka',ikindia:'Ikindia',akshami:'Akshami',jacia:'Jacia'}[h.prayer]||h.title)}</button>`).join('')}</div></div>`:''}${day===t0&&!restOf(day)?`<button class="link" data-act="rest">Më kanë ardhur ditët e pushimit</button>`:''}
 ${dates(day).length?`<p style="margin-top:16px"><b>${dates(day).map(e=>esc(e.title)).join(', ')}</b></p>`:''}
 ${day<=t0?`<section class="try"><svg class="spark" viewBox="0 0 120 120" aria-hidden="true"><path d="M60 4c4 34 18 50 56 56-38 6-52 22-56 56-4-34-18-50-56-56 38-6 52-22 56-56z" fill="currentColor"/></svg><p style="font-weight:600">Provo diçka të re</p><h2>${esc(T[0])}</h2><p>${esc(T[1])}</p><div class="acts">${tried?`<button data-act="untry" class="b">E provova, +20 XP. Ktheje</button>`:`<button data-act="tried">E provova</button><button class="b" data-act="swap">Tjetër ide</button>`}</div></section>`:''}
 ${day<=t0?`<section><button class="curio" data-act="write" data-f="cur"><span class="qm" aria-hidden="true">?</span><span class="small" style="font-weight:600">Kurioziteti i ditës: ${esc(curio(day)[0])}</span><h2>${esc(curio(day)[1])}</h2>${D(day).cur?`<p>${esc(D(day).cur.slice(0,160))}</p>`:`<p>${esc(curio(day)[2])}</p><span class="go">Shkruaj çka mendon, +15 XP</span>`}</button></section>`:''}
@@ -205,7 +219,7 @@ plani(){
 <div class="wrap"><section><div class="sec"><h2>Qëllimet e mëdha</h2><button class="link" data-act="goalnew">Shto</button></div>${gs.length?`<ul class="list">${gs.map(([id,g])=>{const s=g.steps||[],c=s.filter(x=>x.doneOn).length,late=g.due&&g.due<today()&&!g.doneOn;return`<li class="${g.doneOn?'done':''}">${tick('g',id,g.doneOn,g.title)}<button class="body" data-act="goal" data-id="${esc(id)}"><b>${esc(g.title)}</b><span class="small soft">${[s.length&&c+' nga '+s.length+' hapa',g.due?`<span class="${late?'late':''}">deri më ${nice(g.due)}</span>`:'Pa afat'].filter(Boolean).join(' · ')}</span>${s.length?`<div class="track"><i style="width:${c/s.length*100}%"></i></div>`:''}</button><span class="xp">${+g.xp||100} XP</span></li>`}).join('')}</ul>`:'<p class="soft">Shto gjënë e parë që do me e kry para semestrit.</p>'}</section>
 ${evs.length?`<section><h2>Datat e fakultetit</h2><ul class="list">${evs.map(e=>`<li><span class="body"><b>${esc(e.title)}</b><span class="small soft">${span(e)}</span></span><span class="xp">${e.from>today()?'pas '+diff(today(),e.from)+' ditësh':'tash'}</span></li>`).join('')}</ul></section>`:''}
 <section><div class="sec" style="align-items:center"><button class="icon" data-act="month" data-n="-1" aria-label="Muaji i kaluar">${I('l')}</button><h2>${MO[mo-1][0].toUpperCase()+MO[mo-1].slice(1)} ${y}</h2><button class="icon" data-act="month" data-n="1" aria-label="Muaji tjetër">${I('r')}</button></div>
-<div class="cal">${ORD.map(i=>`<span>${D2[i]}</span>`).join('')}${'<span></span>'.repeat(pad)}${Array.from({length:len},(_,i)=>{const k=month+'-'+p2(i+1),pr=k<=today()?progress(k).p:0,mk=mark(k);return`<button class="${k===today()?'today':''}" data-act="goday" data-d="${k}" aria-label="${nice(k)}${mk?', ka plane':''}">${i+1}<span class="mk">${mk?'<em></em>':''}${pr?`<i><u style="width:${pr}%"></u></i>`:''}</span></button>`}).join('')}</div><p class="small soft" style="margin-top:10px">Pika tregon plan ose afat. Vija tregon sa e ke kryer ditën. Prek një ditë për ta hapur.</p></section></div><button class="fab" data-act="add" aria-label="Shto kujtesë ose detyrë">${I('plus',2.6)}</button>`},
+<div class="cal">${ORD.map(i=>`<span>${D2[i]}</span>`).join('')}${'<span></span>'.repeat(pad)}${Array.from({length:len},(_,i)=>{const k=month+'-'+p2(i+1),pr=k<=today()?progress(k).p:0,mk=mark(k),rs=k<=today()&&restOf(k);return`<button class="${k===today()?'today':''} ${rs?'rs':''}" data-act="goday" data-d="${k}" aria-label="${nice(k)}${mk?', ka plane':''}${rs?', ditë pushimi':''}">${i+1}<span class="mk">${mk?'<em></em>':''}${pr?`<i><u style="width:${pr}%"></u></i>`:''}</span></button>`}).join('')}</div><p class="small soft" style="margin-top:10px">Pika tregon plan ose afat. Vija tregon sa e ke kryer ditën.${rests().list.length?' Rrethi i vijëzuar tregon ditët e pushimit.':''} Prek një ditë për ta hapur.</p></section></div><button class="fab" data-act="add" aria-label="Shto kujtesë ose detyrë">${I('plus',2.6)}</button>`},
 meso(){
   const dn=learn(),nx=LESSONS.findIndex((_,i)=>!dn['l'+i]),i=nx<0?0:nx,L=LESSONS[i],bs=[...S.books].sort(([,a],[,b])=>!!a.doneOn-!!b.doneOn||(b.last||'').localeCompare(a.last||''));
   const known=LESSONS.reduce((a,l,j)=>a+(dn['l'+j]?l.items.length:0),0),pg=Array.from({length:7},(_,j)=>D(add(today(),-j)).pages||0).reduce((a,b)=>a+b,0);
@@ -267,7 +281,7 @@ const where=()=>{let t=spent(),i=0;while(i<flow.steps.length-1&&t>=flow.steps[i]
 const pauseFlow=()=>{if(flow?.run){flow.base=spent();flow.run=0}lock?.release?.();lock=null};
 let ac=null;const chime=()=>{try{const t=ac.currentTime;[528,792].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.16/(i+1),t+.03);g.gain.exponentialRampToValueAtTime(.0001,t+2.2);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+2.300)})}catch{}};
 const openFlow=id=>{const h=S.items.get(id);if(!h)return;
-  if(!flow||flow.id!==id||flow.day!==today())flow={id,day:today(),base:0,run:0,at:-1,yoga:id==='joga'||/jog/i.test(h.title),steps:(h.steps||[]).filter(s=>s.m).length?h.steps.filter(s=>s.m):[{t:h.title,m:+h.min}]};
+  if(!flow||flow.id!==id||flow.day!==today())flow={id,day:today(),base:0,run:0,at:-1,yoga:isYoga(id,h),steps:isYoga(id,h)&&restOf(today())?JOGABUT:(h.steps||[]).filter(s=>s.m).length?h.steps.filter(s=>s.m):[{t:h.title,m:+h.min}]};
   const st=flow.steps,q=flow.yoga?YOGAQ[qday()%YOGAQ.length]:quotes()[1],mm=st.reduce((a,s)=>a+s.m,0);
   if(flow.base)return runFlow();
   showFull('dark',`<div class="scr"><div class="top"><button class="icon" data-act="habit" data-id="${esc(id)}" aria-label="Ndrysho orën ose hapat">${I('gear')}</button>${X}</div><div class="mid"><div class="stage inh" id="stage"><span class="c2"></span><span class="c1"></span>${flow.yoga?fig(POSES['Pema, të dyja anët']):art(id,h)}</div><p class="breath">${h.time&&Math.abs(mins(h.time)-new Date().getHours()*60-new Date().getMinutes())<=45?'Është koha':'Kur të jesh gati'}</p><h1 class="pose" id="fullt" style="font-size:44px">${esc(h.title)}</h1><p class="how" style="font-size:18px;min-height:0">${esc(q)}</p></div>
@@ -342,6 +356,13 @@ write(f){const p=f==='cur'?['cur',curio(day)[1],curio(day)[2]]:PROMPTS.find(p=>p
   show('write',f,`<div class="top"><h2 id="dlgt" style="font-size:28px;padding-top:6px">${esc(p[1])}</h2><button class="icon" data-act="close" aria-label="Mbyll">${I('x')}</button></div><p class="soft" style="margin-top:6px">${esc(p[2])}</p><textarea id="j_x" data-j="${f}" aria-labelledby="dlgt" style="min-height:min(42vh,320px);font-size:18px;margin-top:14px" placeholder="Shkruaj lirshëm. Ruhet vetë.">${esc(D(day)[f])}</textarea><button class="btn wide" data-act="wrote" data-f="${f}">U krye</button>`);$('#j_x').focus()},
 photo(){const o=D(day);if(!o.photo)return pickPhoto('day');
   show('photo','',title('Fotoja e ditës')+`<img src="${src(o.photo)}" alt="${esc(o.cap||'Fotoja e ditës')}" style="border-radius:24px;margin-top:12px;width:100%;max-height:52vh;object-fit:cover"><label for="j_cap">Çka po ndodhte këtu?</label><textarea id="j_cap" data-j="cap" style="min-height:80px">${esc(o.cap)}</textarea><button class="btn wide" data-act="close">U krye</button><button class="btn alt wide" data-act="repick">Ndërroje foton</button><button class="link" data-act="delphoto">Fshije foton</button>`)},
+rest(){const now=restNow(),R=rests(),d=doneOf(day),old=R.list.filter(x=>x.to).sort((a,b)=>b.from.localeCompare(a.from)).slice(0,6),on=restOf(day);
+  const form=`<form data-f="rest"><label for="f_d">${now?'Kanë filluar më':'Kur filluan?'}</label><input id="f_d" type="date" required max="${today()}" min="${add(today(),-14)}" value="${now?now.from:today()}"><label>Edhe leximi i Kuranit pushon</label><div class="chips" role="group" aria-label="Leximi i Kuranit"><button type="button" data-act="kur" data-v="1" aria-pressed="${!!R.kuran}">Po</button><button type="button" data-act="kur" data-v="" aria-pressed="${!R.kuran}">Jo, e vazhdoj</button></div><p class="small soft" style="margin-top:8px">Për këtë ka mendime të ndryshme, prandaj vendose vetë.</p><button class="btn wide">${now?'Ruaje':'Filloji ditët e pushimit'}</button></form>`;
+  show('rest','',title('Ditët e pushimit')+(on?'':`<p class="soft" style="margin-top:8px">Namazi pushon, joga bëhet e butë dhe radhët nuk prishen. Çdo ditë të dalin tri gjëra të lehta. Kur të mbarojnë, e prek një buton dhe gjithçka kthehet.</p>${now?'':form}`)
+  +(on?PUSHIM.map(([t,l])=>`<section style="margin-top:22px"><h3>${t}</h3><ul class="list rl">${l.map(a=>restRow(a,'r_'+a[0] in d)).join('')}</ul></section>`).join(''):'')
+  +(on?`<p class="small soft" style="margin-top:20px">Secila të jep 5 XP. Nëse dhimbja të ndalon nga puna e ditës ose gjakderdhja është shumë e madhe, fol me mjekun.</p>`:'')
+  +(now&&on?`<section><h3>Ndryshoji</h3>${form}<button class="btn alt wide" data-act="restend">Kanë mbaruar</button></section>`:'')
+  +(old.length?`<section><h3>Herët e kaluara</h3><ul class="list">${old.map(x=>`<li><span class="body"><b>${span(x)}</b><span class="small soft">${diff(x.from,x.to)+1} ditë</span></span><button class="link" data-act="restdel" data-d="${esc(x.from)}">Hiqe</button></li>`).join('')}</ul></section>`:''))},
 profile(){const m=me();show('profile','',title('Profili yt')+`<form data-f="profile"><label for="f_t">Emri</label><input id="f_t" maxlength="40" value="${esc(m.name)}" autocomplete="off"><label for="f_s">Pse po e bën këtë?</label><textarea id="f_s" maxlength="200" placeholder="Një fjali për ditët e vështira">${esc(m.motto)}</textarea><button class="btn wide">Ruaje</button></form><button class="btn alt wide" data-act="avatar">${m.photo?'Ndërroje foton':'Shto foton tënde'}</button>`)},
 booknew(id){const b=id?S.books.get(id):{};if(!b)return;show('booknew',id,title(id?'Ndrysho librin':'Libër i ri')+`<form data-f="book"><label for="f_t">Titulli</label><input id="f_t" required maxlength="120" value="${esc(b.title)}" autocomplete="off"><label for="f_a">Autori</label><input id="f_a" maxlength="80" value="${esc(b.author)}" autocomplete="off"><label for="f_n">Sa faqe ka?</label><input id="f_n" type="number" inputmode="numeric" min="1" max="9999" value="${esc(b.pages||'')}"><button class="btn wide">Ruaje</button></form>${id?`<button class="link" data-act="del" data-c="books" data-id="${esc(id)}">Fshije librin</button>`:''}`)},
 book(id){const b=S.books.get(id);if(!b)return;const p=+b.page||0,n=+b.pages||0;
@@ -355,7 +376,11 @@ settings(){const l=[...S.items].filter(([,h])=>!h.until).sort(([,a],[,b])=>(mins
 <section><div class="sec"><h3>Zakonet e tua</h3><button class="link" data-act="habit" data-id="">Shto</button></div><ul class="list">${l.map(([id,h])=>`<li><button class="body" data-act="habit" data-id="${esc(id)}"><b>${esc(h.title)}</b><span class="small soft">${esc(h.time||'Pa orë')} · ${h.days.length===7?'çdo ditë':ORD.filter(i=>h.days.includes(i)).map(i=>D2[i]).join(', ')}</span></button><span class="xp">${+h.xp} XP</span></li>`).join('')}</ul></section>`)}
 };
 const parse=(txt,old=[])=>{const pool=[...old];return txt.split('\n').map(s=>s.trim()).filter(Boolean).map(t=>{const i=pool.findIndex(s=>s.t===t);return i<0?{id:nid(),t,doneOn:null}:pool.splice(i,1)[0]})};
+const restKeep=()=>{const y=dlg.scrollTop;Q.rest();dlg.scrollTop=y};
 const F={
+rest(){const from=val('f_d'),R=rests(),now=restNow(),k=dlg.querySelector('[data-act=kur][aria-pressed=true]').dataset.v==='1';if(!from||from>today())return toast('Zgjidh një ditë deri sot.');
+  if(R.list.some(x=>x.to&&x.to>=from))return toast('Kjo ditë është brenda një here të kaluar.');
+  flow=null;save('settings','pushim',{kuran:k,list:now?R.list.map(x=>x===now?{...x,from}:x):[...R.list,{from,to:null}]});day=today();close();toast(now?'U ruajt.':'Namazi pushon. Kujdesu për veten.')},
 task(id){const old=id?S.tasks.get(id):{},nidv=id||nid(),t={...old,title:val('f_t'),date:val('f_d'),time:val('f_h')||null,xp:+val('f_x'),doneOn:old.doneOn||null};if(!t.title)return;
   save('tasks',nidv,t);close();const changed=t.time&&(t.time!==old.time||t.date!==old.date);
   changed?toast(`U ruajt për ${nice(t.date)}, ${t.time}.`,'Njoftim',()=>toCalendar([{id:'t-'+nidv,title:t.title,date:t.date,time:t.time}],'kujtese')):toast('U ruajt.')},
@@ -397,6 +422,10 @@ setInterval(roll,60000);
 
 /* ---------- actions ---------- */
 const A={
+rest:()=>Q.rest(),kur:(d,b)=>b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b)),
+restend:()=>{const R=rests(),now=restNow();if(!now)return;const to=add(today(),-1);flow=null;
+  save('settings','pushim',{...R,list:now.from>to?R.list.filter(x=>x!==now):R.list.map(x=>x===now?{...x,to}:x)});if(dlg.open)close();render();scrollTo(0,0);toast('Namazet u kthyen te dita jote.','Ktheje',()=>{save('settings','pushim',R);render()})},
+restdel:d=>{const R=rests();save('settings','pushim',{...R,list:R.list.filter(x=>x.from!==d.d)});Q.rest();toast('U hoq.','Ktheje',()=>{save('settings','pushim',R);if(sheet?.kind==='rest')Q.rest();else render()})},
 closefull:closeFull,nosetup:()=>setup(),backup:()=>backup(),restore:(d,b)=>{if(ready&&!b.dataset.sure){b.dataset.sure=1;b.textContent='Kjo e zëvendëson krejt ditarin. Prek prapë';return}pickCopy.click()},tried:()=>{edit(day,o=>{o.tried=idea(day)[0]});award(day,'p_provo',20);render()},untry:()=>{edit(day,o=>{delete o.tried;delete o.done.p_provo});render()},swap:()=>{edit(day,o=>{o.swap=(o.swap||0)+1});render()},
 write:d=>Q.write(d.f),wrote:d=>{flush();const f=d.f;close();
   if(!D(day)[f]?.trim())return;const n=f==='cur'?'p_kurio':'h_ditari';if(n in doneOf(day))return toast('U ruajt.');
@@ -419,7 +448,7 @@ jday:d=>{flush();document.activeElement?.blur();day=d.d;render();scrollTo(0,0)},
 month:d=>{const[y,m]=month.split('-').map(Number);month=key(new Date(y,m-1+ +d.n,1)).slice(0,7);render()},
 mood:d=>{flush();const i=+d.i;edit(day,o=>{o.mood=o.mood===i?null:i});render()},
 tick:d=>{if(d.k==='c'){edit(day,o=>{o.steps??={};const a=o.steps[d.id]||[];o.steps[d.id]=a.includes(+d.i)?a.filter(x=>x!==+d.i):[...a,+d.i]});return Q.open(d.id)}
-  toggle[d.k](d.id,+d.i);d.k==='s'?Q.goal(d.id):render()},
+  toggle[d.k](d.id,+d.i);d.k==='s'?Q.goal(d.id):sheet?.kind==='rest'?restKeep():render()},
 add:()=>Q.task(''),task:d=>Q.task(d.id),goal:d=>Q.goal(d.id),goalnew:()=>Q.goal(''),habit:d=>Q.habit(d.id),open:d=>Q.open(d.id),settings:()=>Q.settings(),close,
 press:(d,b)=>b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true'),
 finish:d=>{const big=full.open,h=S.items.get(d.id),on='h_'+d.id in doneOf(day);if(big&&!on){flow=null;clearInterval(timer);award(day,'h_'+d.id,h.xp,true);return fest(h.title,h.xp,streak(d.id,h))}if(big)closeFull();else close();toggle.h(d.id);render()},
@@ -469,5 +498,5 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&!f
 {const l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Gabarito:wght@600;700;800&family=Noto+Naskh+Arabic:wght@500;700&display=swap';document.head.append(l)} // fonts never hold up the first screen
 render();connect();
 if('serviceWorker'in navigator&&location.protocol==='https:'||LOCAL)navigator.serviceWorker?.register('sw.js').catch(()=>{});
-if(LOCAL)window.__t={fig,fest,ics:()=>ics(routine()),flow:()=>flow,install,setup,due,S,PH};
+if(LOCAL)window.__t={streak,progress,habits,routine,save,edit,total,render,closeFull,A,fig,fest,ics:()=>ics(routine()),flow:()=>flow,install,setup,due,S,PH};
 }

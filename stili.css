@@ -310,3 +310,13 @@ button{transition:transform .16s}button:active{transform:scale(.965)}
 #fullt:focus{outline:none}
 #view{background:var(--bg);min-height:100dvh;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
 #full{background-color:#1b0a3a}
+/* ditet e pushimit */
+.rest{background:var(--field);border-radius:28px;padding:20px;position:relative;overflow:hidden;margin-top:24px}
+.rest>*{position:relative}.rest h2{font-size:27px;margin:4px 84px 8px 0}.rest .hena{position:absolute;right:-16px;top:-18px;width:128px}
+.rest .list{margin-top:10px}.rest .acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.rest [role=checkbox],.rl [role=checkbox]{display:flex;align-items:center;gap:14px;width:100%}
+.ck{width:30px;height:30px;border-radius:50%;border:2px solid var(--lilac);display:grid;place-items:center;flex:none}
+.ck svg{width:17px;height:17px;opacity:0}
+[aria-checked=true]>.ck{background:var(--hit);border-color:var(--hit);color:var(--onhit)}[aria-checked=true]>.ck svg{opacity:1}
+.cal .rs{outline:2px dashed var(--lilac);outline-offset:-3px}
+.rest .btn.alt{background:var(--bg)}
